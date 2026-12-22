@@ -83,6 +83,23 @@ mod android {
         parse_kmi(&version)
     }
 
+    // Non-GKI kernels carry no "androidN" token in uname or module vermagic.
+    // Derive the KMI from the kernel major.minor plus the Android release property.
+    fn parse_kmi_from_uname_and_prop() -> Result<String> {
+        let uname = rustix::system::uname();
+        let version = uname.release().to_string_lossy();
+        let re = Regex::new(r"^(\d+)\.(\d+)")?;
+        let cap = re
+            .captures(&version)
+            .ok_or_else(|| anyhow!("no kernel version in uname: {version}"))?;
+        let kernel = format!("{}.{}", &cap[1], &cap[2]);
+        let android = crate::utils::getprop("ro.build.version.release")
+            .or_else(|| crate::utils::getprop("ro.vendor.build.version.release"))
+            .ok_or_else(|| anyhow!("cannot determine Android version"))?;
+        let android_major = android.split('.').next().unwrap_or(&android);
+        Ok(format!("android{android_major}-{kernel}"))
+    }
+
     fn parse_kmi_from_modules() -> Result<String> {
         use std::io::BufRead;
         // find a *.ko in /vendor/lib/modules
@@ -101,7 +118,9 @@ mod android {
     }
 
     pub fn get_current_kmi() -> Result<String> {
-        parse_kmi_from_uname().or_else(|_| parse_kmi_from_modules())
+        parse_kmi_from_uname()
+            .or_else(|_| parse_kmi_from_modules())
+            .or_else(|_| parse_kmi_from_uname_and_prop())
     }
 
     fn calculate_sha1(file_path: impl AsRef<Path>) -> Result<String> {
