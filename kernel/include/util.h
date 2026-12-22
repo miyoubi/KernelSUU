@@ -93,8 +93,18 @@ static_assert(1 == 0, "Unsupported architecture!");
 static void __user *userspace_stack_buffer(const void *d, size_t len)
 {
 	// To avoid having to mmap a page in userspace, just write below the stack
-	// pointer.
-	char __user *p = (void __user *)current_user_stack_pointer() - len;
+	// pointer. current_pt_regs() derives the frame from current->stack, which
+	// can be NULL in syscall hook context (e.g. sucompat's stat hook), so fall
+	// back to the top of the user stack in that case.
+	unsigned long sp;
+	if (current->stack)
+		sp = current_user_stack_pointer();
+	else if (current->mm)
+		sp = current->mm->start_stack;
+	else
+		return NULL;
+
+	char __user *p = (void __user *)sp - len;
 
 	return copy_to_user(p, d, len) ? NULL : p;
 }
